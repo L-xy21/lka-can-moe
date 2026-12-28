@@ -1,0 +1,17 @@
+__pycache__/
+.venv/
+work/
+data/
+Train/
+Test/
+*.npz
+*.csv
+*.ubj
+*.jpg
+*.zip
+.env*
+*.log
+*.pdf
+*.doc*
+*.ppt*
+.DS_Store
