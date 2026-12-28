@@ -100,11 +100,16 @@ def read_file(path):
     if not len(err):
         return None
     h, x, g, lr = features(frame[INPUTS])
-    return dict(h=h, x=x, g=g, lr=lr, single=len(frame) == 1, label=int(err.mean() >= .25),
+    return dict(h=h, x=x, g=g, lr=lr, single=len(frame) == 1, rows=len(frame), label=int(err.mean() >= .25),
                 # The threshold flag is for post-hoc analysis only.
                 crossing=bool(err.min() < .25 <= err.max()), record=int(path.parent.name[6:]),
                 frame=int(path.stem[4:]), day=str(frame.easternTime.iloc[0])[:10],
                 start=frame.unix_time.iloc[0] / 1e9)
+
+
+def record_keys(records):
+    """Preserve historical lexical ordering when sklearn sorts group identifiers."""
+    return np.array([f"record{int(r)}" for r in records])
 
 
 def split_ids(data):
@@ -143,6 +148,7 @@ def extract(root, split, workers):
     if split == "Train":
         out["fold"], out["block"] = split_ids(out)
     out.pop("start")
+    out["files"] = np.array(len(files))
     print(split, len(files), "files;", len(rows), "valid;", out["label"].sum(), "abnormal",
           flush=True)
     return out

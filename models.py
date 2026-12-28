@@ -1,6 +1,7 @@
 """Final experts, fold-only calibration and a two-coefficient mixture."""
 import numpy as np
 import xgboost as xgb
+from features import record_keys
 from scipy.optimize import minimize
 from scipy.special import expit
 from sklearn.feature_selection import VarianceThreshold
@@ -35,16 +36,21 @@ def view(data, dim):
     raise ValueError(dim)
 
 
-def baseline(data, idx, val, dim, fold):
+def baseline(data, idx, val, dim, fold, log=None):
     """Eight means or 32 statistics. Choose C by inner group ROC AUC."""
-    x, y, groups = data["lr"][:, :dim], data["label"], data["record"]
+    x, y, groups = data["lr"][:, :dim], data["label"], record_keys(data["record"])
     model = make_pipeline(SimpleImputer(strategy="median"), VarianceThreshold(),
                           StandardScaler(), LogisticRegression(max_iter=5000))
     inner = StratifiedGroupKFold(3, shuffle=True, random_state=20261125 + int(fold))
     search = GridSearchCV(model, {"logisticregression__C": [.01, .1, 1, 10, 100]},
                           scoring="roc_auc", cv=inner, error_score="raise")
     search.fit(x[idx], y[idx], groups=groups[idx])
-    return search.predict_proba(x[val])[:, 1] >= .5
+    pred = search.predict_proba(x[val])[:, 1] >= .5
+    if log is not None:
+        from report_stats import cm
+        log.append(dict(dim=dim, fold=int(fold), C=search.best_params_["logisticregression__C"],
+                        **cm(y[val], pred)))
+    return pred
 
 
 def case_weights(y, single):
@@ -104,12 +110,14 @@ def inner_scores(train, idx):
     return raw
 
 
-def calibrate(y, inner, outer):
+def calibrate(y, inner, outer, parameters=None):
     both = np.vstack([inner, outer])
     prob = []
     for j in range(2):
         model = LogisticRegression(C=1, max_iter=300, tol=1e-8)
         model.fit(inner[:, [j]], y)
+        if parameters is not None:
+            parameters.append([float(model.coef_[0, 0]), float(model.intercept_[0])])
         prob.append(model.predict_proba(both[:, [j]])[:, 1])
     return np.column_stack(prob)
 
@@ -150,7 +158,8 @@ def evaluate_split(train, idx, valid, val, ablate=False):
         raise ValueError("Record leakage")
     raw = margins(train, idx, valid, val)
     y = train["label"][idx]
-    probs = calibrate(y, inner_scores(train, idx), raw)
+    calibration = []
+    probs = calibrate(y, inner_scores(train, idx), raw, calibration)
     z = standardize(train["g"][idx], valid["g"][val])
     n = len(idx)
     six = fit_gate(probs[:n], z[:n], y)
@@ -159,9 +168,14 @@ def evaluate_split(train, idx, valid, val, ablate=False):
     if ablate:
         cols.update(path=(1,), control=(4,))
     score = {"svm": raw[:, 0], "xgb": raw[:, 1], "fixed": probs[n:] @ [.6, .4]}
-    params = {"local": local}
+    params = {"local": local, "slopes": {}, "calibration": calibration}
+    if ablate:
+        params["center"] = np.nanmean(train["g"][idx], axis=0).tolist()
+        params["scale"] = np.nanstd(train["g"][idx], axis=0).tolist()
+        params["inner_prob"] = probs[:n]
     for key, ix in cols.items():
         beta = fit_gate(probs[:n], z[:n, ix], y)
+        params["slopes"][key] = beta.tolist()
         score[key], weight = combine(probs[n:], z[n:, ix], beta)
         if key == "gate":
             params.update(beta=beta.tolist(), w=weight, prob=probs[n:])

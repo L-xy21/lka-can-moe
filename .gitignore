@@ -15,3 +15,12 @@ Test/
 *.doc*
 *.ppt*
 .DS_Store
+!evidence/lr.csv
+!evidence/svm.csv
+!evidence/tree.csv
+!evidence/blend.csv
+!evidence/validation.csv
+*.npy
+*.pt
+*.pkl
+*.joblib
